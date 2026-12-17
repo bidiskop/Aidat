@@ -21,7 +21,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Restore stable signing keystore
+        if: ${{ secrets.AIDAT_KEYSTORE_BASE64 != '' }}
+        env:
+          AIDAT_KEYSTORE_BASE64: ${{ secrets.AIDAT_KEYSTORE_BASE64 }}
+        run: |
+          echo "$AIDAT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/aidat.keystore"
+
       - name: Build debug APK
+        env:
+          AIDAT_KEYSTORE_PATH: ${{ runner.temp }}/aidat.keystore
+          AIDAT_STORE_PASSWORD: ${{ secrets.AIDAT_STORE_PASSWORD }}
+          AIDAT_KEY_ALIAS: ${{ secrets.AIDAT_KEY_ALIAS }}
+          AIDAT_KEY_PASSWORD: ${{ secrets.AIDAT_KEY_PASSWORD }}
         run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
