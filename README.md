@@ -1,24 +1,21 @@
-# Aidat
+# Aidat — İlk Proje Paketi
 
-Android aidat, tahsilat, gider ve ek ödeme takip uygulaması.
+Paket adı: `com.ridvanosma.aidat`
 
-- Paket: `com.ridvanosma.aidat`
-- Kotlin + Jetpack Compose + Material 3
-- Room veritabanı
-- Aidat ve ek ödeme takibi
-- Tahsilat / gider yönetimi
-- Aylık ve yıllık raporlar
-- Excel / JPEG dışa aktarma
-- JSON yedekleme / geri yükleme
+Bu sürümde:
+- Material 3 açık/koyu tema
+- Beş bölümlü alt navigasyon
+- Room veritabanı ve temel tablolar
+- Apartman oluşturma ekranı
+- 1–20 arası otomatik daire oluşturma
+- Aylık aidat tarifesi
+- Başlangıç kasa bakiyesi
+- Ana ekranın ilk taslağı
 
 ## Android Studio
+1. `AidatApp` klasörünü Android Studio ile açın.
+2. Gradle senkronizasyonunu çalıştırın.
+3. JDK 17 seçili olmalıdır.
+4. Uygulamayı Android 8.0 (API 26) veya üstü cihazda çalıştırın.
 
-1. Depoyu klonlayın.
-2. Proje kök klasörünü Android Studio ile açın.
-3. Gradle senkronizasyonunu çalıştırın.
-4. JDK 17 kullanın.
-5. Android 8.0 (API 26) veya üstü cihazda çalıştırın.
-
-## APK
-
-GitHub Actions içindeki **Build Android APK** iş akışı `main` dalına gönderim yapıldığında debug APK üretir.
+Not: Aidat tikleri, tahsilat/gider kayıtları ve rapor dışa aktarma sonraki paketlerde bağlanacaktır.
