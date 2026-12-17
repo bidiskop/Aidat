@@ -5,6 +5,15 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val aidatKeystorePath = System.getenv("AIDAT_KEYSTORE_PATH")
+val aidatStorePassword = System.getenv("AIDAT_STORE_PASSWORD")
+val aidatKeyAlias = System.getenv("AIDAT_KEY_ALIAS")
+val aidatKeyPassword = System.getenv("AIDAT_KEY_PASSWORD")
+val hasStableSigning = !aidatKeystorePath.isNullOrBlank() &&
+    !aidatStorePassword.isNullOrBlank() &&
+    !aidatKeyAlias.isNullOrBlank() &&
+    !aidatKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.ridvanosma.aidat"
     compileSdk = 35
@@ -20,9 +29,24 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    val stableSigning = if (hasStableSigning) {
+        signingConfigs.create("aidatStable") {
+            storeFile = file(aidatKeystorePath!!)
+            storePassword = aidatStorePassword
+            keyAlias = aidatKeyAlias
+            keyPassword = aidatKeyPassword
+        }
+    } else {
+        null
+    }
+
     buildTypes {
+        debug {
+            stableSigning?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
+            stableSigning?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
