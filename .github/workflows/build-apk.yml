@@ -62,7 +62,7 @@ jobs:
           test -n "$APKSIGNER"
           VERIFY=$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk)
           printf '%s\n' "$VERIFY"
-          APK_CERT=$(printf '%s\n' "$VERIFY" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          APK_CERT=$(printf '%s\n' "$VERIFY" | sed -nE 's/^(Signer #[0-9]+ |V[234] Signer: )certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\2/p' | tr '[:upper:]' '[:lower:]' | sort -u)
           if [ -z "$APK_CERT" ] || [ "$APK_CERT" != "$AIDAT_CERT_SHA256" ]; then
             echo "::error::Built APK does not use the restored signing certificate."
             exit 1
