@@ -52,6 +52,7 @@ import com.ridvanosma.aidat.data.local.UnitEntity
 import com.ridvanosma.aidat.ui.DuesUiState
 import com.ridvanosma.aidat.ui.HomeUiState
 import java.io.OutputStream
+import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -156,13 +157,13 @@ fun ReportsScreen(
     }
 
     val createExcel = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/vnd.ms-excel")
+        contract = ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     ) { uri ->
         if (uri != null && pendingExport == ExportKind.EXCEL && apartment != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { output ->
-                    val xml = if (reportMode == ReportMode.MONTHLY) {
-                        buildMonthlyExcelXml(
+                    val workbook = if (reportMode == ReportMode.MONTHLY) {
+                        buildMonthlyExcelWorkbook(
                             apartmentName = apartment.name,
                             homeState = homeState,
                             duesState = duesState,
@@ -171,7 +172,7 @@ fun ReportsScreen(
                             expenses = monthExpenses
                         )
                     } else {
-                        buildYearlyExcelXml(
+                        buildYearlyExcelWorkbook(
                             apartmentName = apartment.name,
                             year = selectedYear,
                             units = units,
@@ -181,7 +182,7 @@ fun ReportsScreen(
                             expenseCategories = expenseCategories
                         )
                     }
-                    output.write(xml.toByteArray(Charsets.UTF_8))
+                    workbook.write(output)
                 } ?: error("Dosya açılamadı")
             }.onSuccess {
                 Toast.makeText(context, "Excel raporu kaydedildi", Toast.LENGTH_SHORT).show()
@@ -308,9 +309,9 @@ fun ReportsScreen(
                     onClick = {
                         pendingExport = ExportKind.EXCEL
                         val name = if (reportMode == ReportMode.MONTHLY) {
-                            "Aidat_Raporu_${yearMonth.year}_${yearMonth.monthValue}.xls"
+                            "Aidat_Raporu_${yearMonth.year}_${yearMonth.monthValue}.xlsx"
                         } else {
-                            "Aidat_Yillik_Rapor_$selectedYear.xls"
+                            "Aidat_Yillik_Rapor_$selectedYear.xlsx"
                         }
                         createExcel.launch(name)
                     }
@@ -647,19 +648,17 @@ private fun ReportLine(
     }
 }
 
-private fun buildMonthlyExcelXml(
+private fun buildMonthlyExcelWorkbook(
     apartmentName: String,
     homeState: HomeUiState,
     duesState: DuesUiState,
     units: List<UnitEntity>,
     collections: List<CollectionEntity>,
     expenses: List<ExpenseEntity>
-): String {
+): XlsxReportWriter {
     val unitById = units.associateBy { it.id }
     val yearMonth = YearMonth.of(duesState.year, duesState.month)
-    return buildString {
-        appendWorkbookStart()
-
+    return XlsxReportWriter().apply {
         worksheet("Özet", listOf(
             listOf("Alan", "Değer"),
             listOf("Apartman", apartmentName),
@@ -669,11 +668,11 @@ private fun buildMonthlyExcelXml(
             listOf("Toplam gider", excelMoney(homeState.totalExpensesKurus)),
             listOf("Bu ayki gider", excelMoney(homeState.monthExpensesKurus)),
             listOf("Kasa bakiyesi", excelMoney(homeState.balanceKurus)),
-            listOf("Ödeyen daire", duesState.paidCount.toString()),
-            listOf("Ödemeyen daire", duesState.unpaidCount.toString())
+            listOf("Ödeyen daire", duesState.paidCount),
+            listOf("Ödemeyen daire", duesState.unpaidCount)
         ))
 
-        worksheet("Aidat Durumu", buildList {
+        worksheet("Aidat Durumu", buildList<List<Any>> {
             add(listOf("Daire", "Durum", "Beklenen", "Ödenen", "Kalan"))
             duesState.rows.forEach { row ->
                 add(listOf(
@@ -686,7 +685,7 @@ private fun buildMonthlyExcelXml(
             }
         })
 
-        worksheet("Tahsilatlar", buildList {
+        worksheet("Tahsilatlar", buildList<List<Any>> {
             add(listOf("Tarih", "Daire", "Tür", "Açıklama", "Tutar"))
             collections.forEach { collection ->
                 add(listOf(
@@ -699,17 +698,16 @@ private fun buildMonthlyExcelXml(
             }
         })
 
-        worksheet("Giderler", buildList {
+        worksheet("Giderler", buildList<List<Any>> {
             add(listOf("Tarih", "Kategori", "Açıklama", "Tutar"))
             expenses.forEach { expense ->
                 add(listOf(formatDate(expense.expenseDate), expense.category, expense.description, excelMoney(expense.amountKurus)))
             }
         })
-        append("</Workbook>")
     }
 }
 
-private fun buildYearlyExcelXml(
+private fun buildYearlyExcelWorkbook(
     apartmentName: String,
     year: Int,
     units: List<UnitEntity>,
@@ -717,7 +715,7 @@ private fun buildYearlyExcelXml(
     expenses: List<ExpenseEntity>,
     monthlySummaries: List<YearMonthSummary>,
     expenseCategories: List<ExpenseCategorySummary>
-): String {
+): XlsxReportWriter {
     val unitById = units.associateBy { it.id }
     val totalCollections = collections.sumOf { it.amountKurus }
     val totalExpenses = expenses.sumOf { it.amountKurus }
@@ -725,9 +723,7 @@ private fun buildYearlyExcelXml(
     val extraTotal = collections.filter { it.type == CollectionType.EXTRA_CHARGE }.sumOf { it.amountKurus }
     val otherTotal = collections.filter { it.type == CollectionType.OTHER }.sumOf { it.amountKurus }
 
-    return buildString {
-        appendWorkbookStart()
-
+    return XlsxReportWriter().apply {
         worksheet("Yıllık Özet", listOf(
             listOf("Alan", "Değer"),
             listOf("Apartman", apartmentName),
@@ -740,7 +736,7 @@ private fun buildYearlyExcelXml(
             listOf("Diğer tahsilatlar", excelMoney(otherTotal))
         ))
 
-        worksheet("Aylık Özet", buildList {
+        worksheet("Aylık Özet", buildList<List<Any>> {
             add(listOf("Ay", "Tahsilat", "Gider", "Net"))
             monthlySummaries.forEach { summary ->
                 add(listOf(
@@ -752,14 +748,14 @@ private fun buildYearlyExcelXml(
             }
         })
 
-        worksheet("Gider Kategorileri", buildList {
+        worksheet("Gider Kategorileri", buildList<List<Any>> {
             add(listOf("Kategori", "İşlem Sayısı", "Toplam"))
             expenseCategories.forEach { category ->
-                add(listOf(category.category, category.count.toString(), excelMoney(category.totalKurus)))
+                add(listOf(category.category, category.count, excelMoney(category.totalKurus)))
             }
         })
 
-        worksheet("Tahsilatlar", buildList {
+        worksheet("Tahsilatlar", buildList<List<Any>> {
             add(listOf("Tarih", "Daire", "Tür", "Açıklama", "Tutar"))
             collections.sortedBy { it.paymentDate }.forEach { collection ->
                 add(listOf(
@@ -772,7 +768,7 @@ private fun buildYearlyExcelXml(
             }
         })
 
-        worksheet("Giderler", buildList {
+        worksheet("Giderler", buildList<List<Any>> {
             add(listOf("Tarih", "Kategori", "Açıklama", "Tutar"))
             expenses.sortedBy { it.expenseDate }.forEach { expense ->
                 add(listOf(
@@ -783,33 +779,7 @@ private fun buildYearlyExcelXml(
                 ))
             }
         })
-
-        append("</Workbook>")
     }
-}
-
-private fun StringBuilder.appendWorkbookStart() {
-    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-    append("<?mso-application progid=\"Excel.Sheet\"?>")
-    append("<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" ")
-    append("xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\">")
-    append("<Styles><Style ss:ID=\"Header\"><Font ss:Bold=\"1\"/><Interior ss:Color=\"#D9EAD3\" ss:Pattern=\"Solid\"/></Style></Styles>")
-}
-
-private fun StringBuilder.worksheet(name: String, rows: List<List<String>>) {
-    append("<Worksheet ss:Name=\"").append(xmlEscape(name.take(31))).append("\"><Table>")
-    rows.forEachIndexed { index, row ->
-        append("<Row>")
-        row.forEach { value ->
-            append("<Cell")
-            if (index == 0) append(" ss:StyleID=\"Header\"")
-            append("><Data ss:Type=\"String\">")
-            append(xmlEscape(value))
-            append("</Data></Cell>")
-        }
-        append("</Row>")
-    }
-    append("</Table></Worksheet>")
 }
 
 private fun createMonthlySummaryJpeg(
@@ -1011,8 +981,7 @@ private fun formatMoney(kurus: Long): String {
 private fun signedMoney(kurus: Long): String =
     if (kurus >= 0) "+${formatMoney(kurus)}" else "−${formatMoney(-kurus)}"
 
-private fun excelMoney(kurus: Long): String =
-    String.format(Locale("tr", "TR"), "%.2f TL", kurus / 100.0)
+private fun excelMoney(kurus: Long): BigDecimal = BigDecimal.valueOf(kurus, 2)
 
 private fun collectionTypeName(type: CollectionType): String = when (type) {
     CollectionType.DUES -> "Aidat"
@@ -1020,9 +989,3 @@ private fun collectionTypeName(type: CollectionType): String = when (type) {
     CollectionType.OTHER -> "Diğer tahsilat"
 }
 
-private fun xmlEscape(value: String): String = value
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-    .replace("'", "&apos;")
