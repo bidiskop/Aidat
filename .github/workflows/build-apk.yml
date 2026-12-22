@@ -26,12 +26,48 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p "$HOME/.android"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing. Refusing to generate a new signing key."
+            exit 1
+          fi
+          KEYSTORE="$RUNNER_TEMP/aidat-debug.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey >/dev/null
+          CERT_SHA256=$(keytool -exportcert -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          test -n "$CERT_SHA256"
+          echo "Restored signing certificate SHA-256: $CERT_SHA256"
+          # Pin the certificate of the 19 December APK currently installed on the user's device.
+          EXPECTED_CERT_SHA256=b380a8e50c53cd0a17f6baa2c645db01455ac5ac424b82ca1d758d234a5cabcd
+          if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Restored certificate does not match the installed APK. Refusing to publish an incompatible update."
+            exit 1
+          fi
+          echo "AIDAT_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "AIDAT_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
+      - name: Build debug APK with the restored key
+        env:
+          AIDAT_STORE_PASSWORD: android
+          AIDAT_KEY_ALIAS: androiddebugkey
+          AIDAT_KEY_PASSWORD: android
         run: gradle :app:assembleDebug --stacktrace
+
+      - name: Verify APK signature before publishing
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "${ANDROID_HOME:?Android SDK path is missing}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$APKSIGNER"
+          VERIFY=$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk)
+          printf '%s\n' "$VERIFY"
+          APK_CERT=$(printf '%s\n' "$VERIFY" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$APK_CERT" ] || [ "$APK_CERT" != "$AIDAT_CERT_SHA256" ]; then
+            echo "::error::Built APK does not use the restored signing certificate."
+            exit 1
+          fi
+          echo "APK signature verified against the restored certificate."
 
       - name: Rename APK with Türkiye date
         run: |
