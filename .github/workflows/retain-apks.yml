@@ -1,0 +1,102 @@
+name: Retain latest 3 Aidat APKs
+
+on:
+  workflow_run:
+    workflows: ["Build Android APK"]
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/retain-apks.yml]
+  schedule:
+    - cron: '23 3 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: retain-aidat-apks
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'bidiskop/Aidat' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Keep 3 most recent successful APK artifacts only
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const keep = 3;
+            const workflowId = 458433391;
+            const repo = context.repo;
+            if (repo.owner.toLowerCase() !== 'bidiskop' || repo.repo.toLowerCase() !== 'aidat') {
+              throw new Error('Unexpected repository; refusing cleanup.');
+            }
+            const recognizedName = /^(?:Aidat-debug-apk|aidat-\d{2}-\d{2}-\d{2}(?:-sabit-imza)?\.apk)$/;
+            const pageSize = 100;
+            const artifacts = [];
+            const seen = new Set();
+            let total;
+            for (let page = 1; ; page++) {
+              const {data} = await github.rest.actions.listArtifactsForRepo({...repo, per_page: pageSize, page});
+              if (!Number.isSafeInteger(data.total_count) || !Array.isArray(data.artifacts)) {
+                throw new Error('Invalid artifact inventory. No deletions.');
+              }
+              if (total === undefined) total = data.total_count;
+              if (total !== data.total_count) throw new Error('Artifact inventory changed while listing. Retry later.');
+              for (const artifact of data.artifacts) {
+                if (!Number.isSafeInteger(artifact.id) || seen.has(artifact.id)) {
+                  throw new Error('Artifact inventory incomplete or duplicated. No deletions.');
+                }
+                seen.add(artifact.id);
+                artifacts.push(artifact);
+              }
+              if (data.artifacts.length < pageSize) break;
+              if (artifacts.length > total) throw new Error('Invalid artifact count. No deletions.');
+            }
+            if (artifacts.length !== total) throw new Error('Incomplete artifact inventory. No deletions.');
+            const eligible = [];
+            const runs = new Map();
+            for (const artifact of artifacts) {
+              if (artifact.expired !== false || !recognizedName.test(artifact.name)) continue;
+              const runId = artifact.workflow_run?.id;
+              if (!Number.isSafeInteger(runId)) throw new Error('Missing APK provenance; no deletions.');
+              if (!runs.has(runId)) {
+                const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: runId});
+                runs.set(runId, run);
+              }
+              const run = runs.get(runId);
+              if (run.workflow_id !== workflowId || run.path !== '.github/workflows/build-apk.yml' ||
+                  run.head_branch !== 'main' || run.status !== 'completed' || run.conclusion !== 'success') {
+                core.info('Leaving non-eligible artifact ' + artifact.id);
+                continue;
+              }
+              if (!Number.isFinite(Date.parse(artifact.created_at))) throw new Error('Invalid creation time; no deletions.');
+              eligible.push(artifact);
+            }
+            eligible.sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+            const retained = eligible.slice(0, keep);
+            const stale = eligible.slice(keep);
+            core.info('Keeping APK artifact IDs: ' + retained.map(a => a.id).join(', '));
+            core.info('Older eligible APK artifact IDs: ' + stale.map(a => a.id).join(', '));
+            for (const artifact of stale) {
+              // Recheck completed successful run before deletion; never touch artifacts from builds in flight.
+              const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: artifact.workflow_run.id});
+              if (run.status !== 'completed' || run.conclusion !== 'success' || run.workflow_id !== workflowId) {
+                core.warning('Leaving artifact whose run changed: ' + artifact.id);
+                continue;
+              }
+              // Confirm the retained artifacts still exist, have not expired, and match the snapshot.
+              for (const retainedArtifact of retained) {
+                const {data: live} = await github.rest.actions.getArtifact({...repo, artifact_id: retainedArtifact.id});
+                if (live.id !== retainedArtifact.id || live.expired !== false ||
+                    live.name !== retainedArtifact.name || live.workflow_run?.id !== retainedArtifact.workflow_run.id) {
+                  throw new Error('Retained APK changed or expired; stopping cleanup.');
+                }
+              }
+              await github.rest.actions.deleteArtifact({...repo, artifact_id: artifact.id});
+              core.info('Deleted old APK artifact ' + artifact.id + ' (' + artifact.name + ')');
+            }
